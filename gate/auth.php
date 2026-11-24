@@ -39,7 +39,7 @@ class auth_plugin_gate extends auth_plugin_base
     /**
      * Mencegat halaman login standar Moodle untuk:
      * 1. Inisiasi OAuth 2.0 Authorization Code + PKCE (?auth_gate_sso=1)
-     * 2. Callback OAuth 2.0 (?code=...) maupun Fallback Token Legacy (?token_sso=... / ?token=...)
+     * 2. Callback OAuth 2.0 (?code=...) maupun Fallback Token Legacy (?token_sso=... / ?token=..., opt-in via $CFG->sso_gate_allow_legacy_token = true)
      */
     public function loginpage_hook()
     {
@@ -50,9 +50,13 @@ class auth_plugin_gate extends auth_plugin_base
         $state      = optional_param('state', '', PARAM_RAW);
         $oauthError = optional_param('error', '', PARAM_RAW);
         $errorDesc  = optional_param('error_description', '', PARAM_RAW);
-        $token      = optional_param('token_sso', '', PARAM_RAW);
-        if (empty($token)) {
-            $token = optional_param('token', '', PARAM_RAW);
+        $allowLegacyToken = !empty($CFG->sso_gate_allow_legacy_token);
+        $token            = '';
+        if ($allowLegacyToken) {
+            $token = optional_param('token_sso', '', PARAM_RAW);
+            if (empty($token)) {
+                $token = optional_param('token', '', PARAM_RAW);
+            }
         }
 
         $sso_url       = rtrim((string) ($CFG->sso_gate_url ?? ''), '/');
@@ -129,6 +133,7 @@ class auth_plugin_gate extends auth_plugin_base
         }
 
         if (!empty($oauthError)) {
+            unset($SESSION->auth_gate_oauth_state, $SESSION->auth_gate_code_verifier);
             $errText = !empty($errorDesc) ? $errorDesc : 'Otorisasi Gate SSO dibatalkan atau gagal.';
             $SESSION->loginerrormsg = (stripos($errText, 'Gate SSO') === false ? 'Gate SSO: ' : '') . $errText;
             redirect(new moodle_url('/login/index.php'));
@@ -152,13 +157,22 @@ class auth_plugin_gate extends auth_plugin_base
 
         // 2A. Mode 1: Standar OAuth 2.0 Authorization Code + PKCE (Shield JWT Addon)
         if (!empty($code)) {
-            $expectedState = $SESSION->auth_gate_oauth_state ?? '';
-            $codeVerifier  = $SESSION->auth_gate_code_verifier ?? '';
+            $expectedState = (string) ($SESSION->auth_gate_oauth_state ?? '');
+            $codeVerifier  = (string) ($SESSION->auth_gate_code_verifier ?? '');
+            $allowIdpInit  = !empty($CFG->sso_gate_allow_idp_initiated);
             unset($SESSION->auth_gate_oauth_state, $SESSION->auth_gate_code_verifier);
 
-            if (!empty($expectedState) && strpos($state, 'moodle_gate_') === 0 && !hash_equals((string) $expectedState, (string) $state)) {
-                $SESSION->loginerrormsg = 'Gate SSO: State OAuth 2.0 tidak valid (CSRF protection).';
-                redirect(new moodle_url('/login/index.php'));
+            if ($expectedState !== '') {
+                if ($state === '' || !hash_equals($expectedState, (string) $state)) {
+                    $SESSION->loginerrormsg = 'Gate SSO: State OAuth 2.0 tidak valid (CSRF protection).';
+                    redirect(new moodle_url('/login/index.php'));
+                }
+            } else {
+                $isStaleSpState = ($state !== '' && strpos((string) $state, 'moodle_gate_') === 0);
+                if (!$allowIdpInit || $isStaleSpState) {
+                    $SESSION->loginerrormsg = 'Gate SSO: State OAuth 2.0 tidak valid atau sesi login telah kedaluwarsa. Silakan ulangi login.';
+                    redirect(new moodle_url('/login/index.php'));
+                }
             }
 
             $tokenParams = array(
@@ -168,7 +182,7 @@ class auth_plugin_gate extends auth_plugin_base
                 'client_secret' => $client_secret,
                 'redirect_uri'  => $redirect_uri,
             );
-            if (!empty($codeVerifier) && $state === $expectedState) {
+            if ($codeVerifier !== '' && $expectedState !== '' && hash_equals($expectedState, (string) $state)) {
                 $tokenParams['code_verifier'] = $codeVerifier;
             }
 

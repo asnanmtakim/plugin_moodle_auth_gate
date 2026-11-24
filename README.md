@@ -41,6 +41,8 @@ $CFG->sso_gate_app_key   = 'ISI_APP_KEY_DISINI';
 $CFG->sso_gate_secret    = 'ISI_CLIENT_SECRET_DISINI';
 $CFG->sso_gate_scopes    = 'basic,email,role';
 // $CFG->sso_gate_name_format = 'fullname_username'; // Opsional: 'fullname_username' (default) atau 'split' (pecah nama depan & belakang)
+// $CFG->sso_gate_allow_idp_initiated = false; // Opsional: ubah ke true hanya jika portal Gate SSO masih mengirim callback ?code=... langsung (IdP-initiated) tanpa lewat /login/index.php?auth_gate_sso=1
+// $CFG->sso_gate_allow_legacy_token  = false; // Opsional: ubah ke true hanya jika masih membutuhkan fallback token legacy (?token_sso= / ?token=)
 
 // ==========================================
 // KONFIGURASI OPSIONAL: API CEKAL KEUANGAN CYBERCAMPUS
@@ -56,6 +58,7 @@ $CFG->cybercampus_api_endpoint_cekal = 'keuangan/status-cekal'; // Ganti dengan 
 > **Catatan:**
 > - Secara bawaan (`default`), fitur cekal keuangan bernilai **nonaktif (`false`)** apabila `$CFG->sso_gate_enable_cekal` tidak didefinisikan atau diisi `false` di `config.php`, sehingga untuk Moodle selain E-Learning Anda tidak perlu mengisi kredensial API Cybercampus.
 > - Sejak **v2.3**, plugin bersifat **External Auth / Zero Local Password** (`is_internal() = false`, `prevent_local_passwords() = true`) sehingga user dengan `auth = 'gate'` tidak membutuhkan atau menyimpan password lokal di Moodle, serta mendukung **Single Logout per-browser** menggunakan parameter `sso_sid`, `client_secret`, dan `id_token_hint` agar satu akun tetap dapat aktif bersamaan di banyak browser tanpa saling memutus sesi.
+> - Sejak **v2.4**, validasi `state` OAuth 2.0 bersifat ketat (*strict CSRF protection*): callback `?code=...` tanpa `state` yang cocok dengan sesi akan ditolak secara default (arahkan tautan portal Gate SSO ke `/login/index.php?auth_gate_sso=1` untuk alur *SP-initiated*, atau aktifkan `$CFG->sso_gate_allow_idp_initiated = true` hanya jika masih memakai alur *IdP-initiated*). Selain itu, fallback token legacy (`?token_sso=` / `?token=`) kini nonaktif secara default (*opt-in* melalui `$CFG->sso_gate_allow_legacy_token = true`).
 
 ## 5. Mengaktifkan & Menyesuaikan Response API Cekal Keuangan (Opsional)
 
@@ -155,18 +158,9 @@ Agar pengguna dapat dengan mudah menemukan opsi login SSO, Anda perlu menambahka
             }
             window.location.href = "/login/index.php?auth_gate_sso=1";
         };
-
-        // --- 3. LISTENER FALLBACK PENERIMA TOKEN LEGACY ---
-        window.addEventListener("message", function (event) {
-            // Penting: pisahkan "https://" agar tidak diubah menjadi tag <a> oleh filter urltolink Moodle
-            var gateOrigin = "https://" + "gate.um-surabaya.ac.id";
-            if (event.origin !== gateOrigin) return;
-
-            if (event.data && event.data.status === "success" && event.data.token) {
-                window.location.href = "/login/index.php?token_sso=" + event.data.token;
-            }
-        });
     }
     // ]]>
 </script>
 ```
+
+> **Catatan:** Sejak **v2.4**, listener `postMessage` legacy (`?token_sso=...`) tidak lagi disertakan secara default karena proses login menggunakan alur OAuth 2.0 + PKCE dan token legacy dinonaktifkan kecuali `$CFG->sso_gate_allow_legacy_token = true`.
