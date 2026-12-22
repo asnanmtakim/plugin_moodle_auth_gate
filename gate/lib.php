@@ -85,10 +85,53 @@ function auth_gate_check_sso_session(): void
 }
 
 /**
+ * Jika pengguna diarahkan dari Dashboard Gate ke halaman selain /login/index.php
+ * membawa authorization code tanpa state (IdP-initiated), segera alihkan ke alur
+ * OAuth 2.0 + PKCE resmi di /login/index.php?auth_gate_sso=1 sebelum parameter dibuang Moodle.
+ */
+function auth_gate_handle_idp_initiated_redirect(): void
+{
+    global $CFG, $SCRIPT;
+
+    if (defined('CLI_SCRIPT') && CLI_SCRIPT) {
+        return;
+    }
+    if (defined('AJAX_SCRIPT') && AJAX_SCRIPT) {
+        return;
+    }
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') {
+        return;
+    }
+    if (!function_exists('redirect') || !class_exists('moodle_url')) {
+        return;
+    }
+
+    $currentScript = (string) ($SCRIPT ?? ($_SERVER['SCRIPT_NAME'] ?? ''));
+    if (strpos($currentScript, '/login/') !== false) {
+        return;
+    }
+
+    $sso_url       = rtrim((string) ($CFG->sso_gate_url ?? ''), '/');
+    $app_key       = (string) ($CFG->sso_gate_app_key ?? '');
+    $client_secret = (string) ($CFG->sso_gate_secret ?? '');
+    if ($sso_url === '' || $app_key === '' || $client_secret === '') {
+        return;
+    }
+
+    $code  = isset($_GET['code']) && is_string($_GET['code']) ? trim($_GET['code']) : '';
+    $state = isset($_GET['state']) && is_string($_GET['state']) ? trim($_GET['state']) : '';
+
+    if ($state === '' && preg_match('/^[a-f0-9]{64}$/i', $code) === 1) {
+        redirect(new moodle_url('/login/index.php', array('auth_gate_sso' => 1)));
+    }
+}
+
+/**
  * Hook standar Moodle yang dipanggil setelah konfigurasi dan sesi dimuat
  */
 function auth_gate_after_config(): void
 {
+    auth_gate_handle_idp_initiated_redirect();
     auth_gate_check_sso_session();
 }
 
@@ -97,5 +140,6 @@ function auth_gate_after_config(): void
  */
 function auth_gate_before_http_headers(): void
 {
+    auth_gate_handle_idp_initiated_redirect();
     auth_gate_check_sso_session();
 }

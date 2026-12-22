@@ -169,6 +169,10 @@ class auth_plugin_gate extends auth_plugin_base
                 }
             } else {
                 $isStaleSpState = ($state !== '' && strpos((string) $state, 'moodle_gate_') === 0);
+                if ($state === '' && !$allowIdpInit) {
+                    // Datang dari Dashboard Gate (IdP-initiated tanpa state): mulai ulang alur OAuth 2.0 + PKCE resmi.
+                    redirect(new moodle_url('/login/index.php', array('auth_gate_sso' => 1)));
+                }
                 if (!$allowIdpInit || $isStaleSpState) {
                     $SESSION->loginerrormsg = 'Gate SSO: State OAuth 2.0 tidak valid atau sesi login telah kedaluwarsa. Silakan ulangi login.';
                     redirect(new moodle_url('/login/index.php'));
@@ -303,16 +307,23 @@ class auth_plugin_gate extends auth_plugin_base
             redirect(new moodle_url('/login/index.php'));
         }
 
-        if (empty($userData['email_verified'])) {
+        $resolvedEmail = '';
+        if (isset($userData['email']) && is_string($userData['email']) && trim($userData['email']) !== '') {
+            $resolvedEmail = trim($userData['email']);
+        } elseif (isset($userData['email_verified']) && is_string($userData['email_verified']) && trim($userData['email_verified']) !== '') {
+            $resolvedEmail = trim($userData['email_verified']);
+        }
+
+        if ($resolvedEmail === '' || filter_var($resolvedEmail, FILTER_VALIDATE_EMAIL) === false) {
             $this->update_sso_login_status($sso_login_history_id, 'failed');
-            $SESSION->loginerrormsg = 'Gate SSO: Email SSO Anda belum terverifikasi.';
+            $SESSION->loginerrormsg = 'Gate SSO: Email SSO Anda tidak valid atau belum tersedia.';
             redirect(new moodle_url('/login/index.php'));
         }
 
         // 8. Sinkronisasi Data Profil
         $update_data = new stdClass();
         $update_data->id = $moodle_user->id;
-        $update_data->email = $userData['email_verified'];
+        $update_data->email = $resolvedEmail;
 
         // Atur format pemetaan nama (default: 'fullname_username', opsi: 'split')
         $nameFormat = (string) ($CFG->sso_gate_name_format ?? 'fullname_username');
